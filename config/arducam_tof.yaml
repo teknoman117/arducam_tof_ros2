@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: Apache-2.0
+# Arducam ToF camera (arducam_tof_ros2::TofNode), with the defaults. /** matches any node name.
+/**:
+  ros__parameters:
+    frame_id: tof_optical_frame    # frame of the point cloud: x right, y down, z forward
+    video_index: auto              # auto, or the N of the camera's /dev/videoN
+    cfg: ""                        # the SDK's camera configuration file (USB camera); "": CSI
+    confidence_threshold: 30       # pixels with a lower confidence are invalid
