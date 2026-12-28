@@ -1,6 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#include "video_device.hpp"
-
 #include <fcntl.h>
 #include <gtest/gtest.h>
 #include <sys/stat.h>
@@ -11,6 +9,8 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
+
+#include "video_device.hpp"
 
 using arducam_tof_ros2::device_name_from_uevent;
 using arducam_tof_ros2::MediaEntity;
@@ -51,12 +51,9 @@ TEST(VideoIndex, DeviceNameFromUevent)
 std::vector<MediaEntity> camera_interface(const std::string & sensor)
 {
   return {
-    {"csi2", "v4l-subdev0"},
-    {"pisp-fe", "v4l-subdev1"},
-    {sensor, "v4l-subdev2"},
-    {"rp1-cfe-csi2_ch1", "video10"},
-    {"rp1-cfe-csi2_ch0", "video9"},
-    {"rp1-cfe-fe_config", "video15"},
+    {"csi2", "v4l-subdev0"},        {"pisp-fe", "v4l-subdev1"},
+    {sensor, "v4l-subdev2"},        {"rp1-cfe-csi2_ch1", "video10"},
+    {"rp1-cfe-csi2_ch0", "video9"}, {"rp1-cfe-fe_config", "video15"},
   };
 }
 
@@ -73,6 +70,14 @@ TEST(MediaDevice, NoEntitiesWithoutAMediaDevice)
 {
   EXPECT_TRUE(read_media_entities("/dev/does_not_exist").empty());
   EXPECT_TRUE(read_media_entities("/dev/null").empty());
+}
+
+TEST(MediaDevice, ADeviceWithoutOneIsItsOwnCamera)
+{
+  struct stat status = {};
+  ASSERT_EQ(::stat("/dev/full", &status), 0);
+  EXPECT_EQ(
+    arducam_tof_ros2::camera_devices_of(status.st_rdev), std::vector<dev_t>{status.st_rdev});
 }
 
 TEST(V4l2Device, RefusesWhatTheSdkWouldExitOn)

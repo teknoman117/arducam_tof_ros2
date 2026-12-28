@@ -1,6 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#include "tof_node_base.hpp"
-
 #include <gtest/gtest.h>
 
 #include <atomic>
@@ -14,6 +12,8 @@
 #include <vector>
 
 #include "rclcpp/rclcpp.hpp"
+#include "tof_node_base.hpp"
+#include "video_device.hpp"
 
 using arducam_tof_ros2::CameraConfig;
 using arducam_tof_ros2::DepthCamera;
@@ -21,9 +21,9 @@ using arducam_tof_ros2::DepthFrame;
 using arducam_tof_ros2::RepeatFilter;
 using arducam_tof_ros2::TofNodeBase;
 using sensor_msgs::msg::PointCloud2;
-using std_msgs::msg::Float32MultiArray;
 using std::chrono::milliseconds;
 using std::chrono::steady_clock;
+using std_msgs::msg::Float32MultiArray;
 
 namespace
 {
@@ -56,9 +56,8 @@ struct Bench
 class FakeCamera : public DepthCamera
 {
 public:
-  explicit FakeCamera(Bench & bench)
-  : bench_(bench) {++bench_.opened;}
-  ~FakeCamera() override {++bench_.closed;}
+  explicit FakeCamera(Bench & bench) : bench_(bench) { ++bench_.opened; }
+  ~FakeCamera() override { ++bench_.closed; }
 
   bool wait_for_frame(milliseconds timeout, const FrameHandler & handler) override
   {
@@ -83,8 +82,8 @@ private:
 class TofNodeTest : public testing::Test
 {
 protected:
-  static void SetUpTestSuite() {rclcpp::init(0, nullptr);}
-  static void TearDownTestSuite() {rclcpp::shutdown();}
+  static void SetUpTestSuite() { rclcpp::init(0, nullptr); }
+  static void TearDownTestSuite() { rclcpp::shutdown(); }
 
   std::shared_ptr<TofNodeBase> make_node(
     const std::vector<rclcpp::Parameter> & parameters = {}, bool intra_process = false)
@@ -97,7 +96,8 @@ protected:
       [this](const CameraConfig & config) {
         bench.last_index = config.index;
         return std::make_unique<FakeCamera>(bench);
-      }, fast());
+      },
+      fast());
   }
 
   static bool wait_until(const std::function<bool()> & condition)
@@ -124,15 +124,15 @@ TEST_F(TofNodeTest, PublishesEachFrameOnce)
   std::vector<PointCloud2> clouds;
   std::vector<Float32MultiArray> depths;
   const auto cloud_subscription = listener->create_subscription<PointCloud2>(
-    "point_cloud", 10, [&clouds](const PointCloud2 & m) {clouds.push_back(m);});
+    "point_cloud", 10, [&clouds](const PointCloud2 & m) { clouds.push_back(m); });
   const auto depth_subscription = listener->create_subscription<Float32MultiArray>(
-    "depth_frame", 10, [&depths](const Float32MultiArray & m) {depths.push_back(m);});
+    "depth_frame", 10, [&depths](const Float32MultiArray & m) { depths.push_back(m); });
   ASSERT_TRUE(wait_until([&] {
-      return node->count_subscribers("point_cloud") == 1 &&
-             node->count_subscribers("depth_frame") == 1 &&
-             cloud_subscription->get_publisher_count() == 1 &&
-             depth_subscription->get_publisher_count() == 1;
-    }));
+    return node->count_subscribers("point_cloud") == 1 &&
+           node->count_subscribers("depth_frame") == 1 &&
+           cloud_subscription->get_publisher_count() == 1 &&
+           depth_subscription->get_publisher_count() == 1;
+  }));
   std::this_thread::sleep_for(milliseconds(200));  // both ends of the match
 
   rclcpp::executors::SingleThreadedExecutor executor;
@@ -183,8 +183,8 @@ TEST_F(TofNodeTest, PublishesEachFrameOnce)
 TEST_F(TofNodeTest, IntraProcessSubscriberTakesTheMessageItself)
 {
   const auto node = make_node({}, true);
-  const auto listener = std::make_shared<rclcpp::Node>(
-    "listener", rclcpp::NodeOptions().use_intra_process_comms(true));
+  const auto listener =
+    std::make_shared<rclcpp::Node>("listener", rclcpp::NodeOptions().use_intra_process_comms(true));
   int intra = 0;
   int other = 0;
   const auto subscription = listener->create_subscription<PointCloud2>(
@@ -193,10 +193,13 @@ TEST_F(TofNodeTest, IntraProcessSubscriberTakesTheMessageItself)
     });
   rclcpp::executors::SingleThreadedExecutor executor;
   executor.add_node(listener);
-  ASSERT_TRUE(wait_until([&] {return subscription->get_publisher_count() == 1;}));
+  ASSERT_TRUE(wait_until([&] { return subscription->get_publisher_count() == 1; }));
   std::this_thread::sleep_for(milliseconds(200));
   bench.available = 3;
-  EXPECT_TRUE(wait_until([&] {executor.spin_some(); return intra == 3;}));
+  EXPECT_TRUE(wait_until([&] {
+    executor.spin_some();
+    return intra == 3;
+  }));
   EXPECT_EQ(other, 0);
 }
 
@@ -206,7 +209,7 @@ TEST_F(TofNodeTest, NoSubscribersNoWork)
   bench.fx = 0.0;
   bench.available = 20;
   const auto node = make_node();
-  ASSERT_TRUE(wait_until([&] {return bench.frames == 20;}));
+  ASSERT_TRUE(wait_until([&] { return bench.frames == 20; }));
   EXPECT_EQ(bench.opened, 1);
 }
 
@@ -214,7 +217,7 @@ TEST_F(TofNodeTest, ReopensACameraWithoutFrames)
 {
   bench.available = 3;
   auto node = make_node();
-  ASSERT_TRUE(wait_until([&] {return bench.opened >= 3;}));
+  ASSERT_TRUE(wait_until([&] { return bench.opened >= 3; }));
   EXPECT_GE(bench.closed, bench.opened - 1);
   node.reset();
   EXPECT_EQ(bench.closed, bench.opened);
@@ -228,14 +231,35 @@ TEST_F(TofNodeTest, RetriesACameraThatDoesNotOpen)
     [&](const CameraConfig & config) -> std::unique_ptr<DepthCamera> {
       EXPECT_EQ(config.index, 3);
       switch (++attempts) {
-        case 1: throw std::runtime_error("no camera");
-        case 2: throw 42;  // not even a std::exception ends the process
-        default: return std::make_unique<FakeCamera>(bench);
+        case 1:
+          throw std::runtime_error("no camera");
+        case 2:
+          throw 42;  // not even a std::exception ends the process
+        default:
+          return std::make_unique<FakeCamera>(bench);
       }
-    }, fast());
+    },
+    fast());
   bench.available = 1;
-  EXPECT_TRUE(wait_until([&] {return bench.frames == 1;}));
+  EXPECT_TRUE(wait_until([&] { return bench.frames == 1; }));
   EXPECT_EQ(attempts, 3);
+}
+
+TEST_F(TofNodeTest, DoesNotOpenAnotherCameraIfTheToFIsMissing)
+{
+  if (arducam_tof_ros2::find_video_index()) {
+    GTEST_SKIP() << "this machine has a ToF camera";
+  }
+  std::atomic<int> attempts{0};
+  const auto node = std::make_shared<TofNodeBase>(
+    rclcpp::NodeOptions(),
+    [&](const CameraConfig &) -> std::unique_ptr<DepthCamera> {
+      ++attempts;
+      return std::make_unique<FakeCamera>(bench);
+    },
+    fast());
+  std::this_thread::sleep_for(milliseconds(200));
+  EXPECT_EQ(attempts, 0);
 }
 
 TEST_F(TofNodeTest, ConstructorDoesNotWaitForTheCamera)
@@ -251,9 +275,10 @@ TEST_F(TofNodeTest, ConstructorDoesNotWaitForTheCamera)
         std::this_thread::sleep_for(milliseconds(1));
       }
       throw std::runtime_error("no camera");
-    }, fast());
+    },
+    fast());
   EXPECT_LT(steady_clock::now() - start, std::chrono::seconds(2));
-  EXPECT_TRUE(wait_until([&] {return opening.load();}));
+  EXPECT_TRUE(wait_until([&] { return opening.load(); }));
   release = true;
 }
 
@@ -267,8 +292,9 @@ TEST_F(TofNodeTest, DestructorInterruptsTheRetryPause)
     [&](const CameraConfig &) -> std::unique_ptr<DepthCamera> {
       ++attempts;
       throw std::runtime_error("no camera");
-    }, timing);
-  ASSERT_TRUE(wait_until([&] {return attempts == 1;}));
+    },
+    timing);
+  ASSERT_TRUE(wait_until([&] { return attempts == 1; }));
   const auto start = steady_clock::now();
   node.reset();
   EXPECT_LT(steady_clock::now() - start, std::chrono::seconds(2));

@@ -104,7 +104,8 @@ All are read once, at startup. `config/arducam_tof.yaml` has the defaults.
 
 `auto` takes the media device that has an `arducam-pivariety` entity, and its lowest
 `/dev/videoN`. On a Raspberry Pi 5 every CSI port has its own video devices, and which port comes
-first can change. If there is no such media device, the node warns and tries `/dev/video0`.
+first can change. While there is no such media device, the node warns and keeps looking; it does not
+open another camera.
 
 ## Sharing a process
 
@@ -117,10 +118,11 @@ The SDK (0.1.24) is not made for a process that has to survive its failures.
 
 - `open()` calls `exit()` if the video device does not answer `VIDIOC_QUERYCAP`. The node tries the
   same request first.
-- A failed `open()` leaves the video device open. The node closes it, or the retries would use up
-  the process's file descriptors.
+- A failed `open()` leaves the camera's devices open (video, subdevices, I2C). The node closes them,
+  or the retries would use up the process's file descriptors.
 - `stop()` never returns if the sensor has gone silent (a loose cable). The node ends the capture
-  itself after 250 ms.
+  itself after 250 ms. If that does not help either, it gives the camera up after 2 s, so that it
+  can still be unloaded.
 
 Two things remain. The SDK writes its own messages to stdout, unthrottled, at each failed attempt.
 And unloading the node holds up the container's executor until the camera has stopped: about one
@@ -131,7 +133,7 @@ frame, or half a second if the sensor is silent.
 - Each frame is published once. Arducam's node publishes the last frame at 30 Hz with a new stamp,
   also when the camera has stopped.
 - The cloud's frame is a parameter, not `map`, and the video device is found, not always
-  `/dev/video0`.
+  `/dev/video0`. If there is no ToF camera, no other one is opened.
 - A missing camera is not an error at startup; the node waits for it.
 - The range control is set to 4000 (mm). Arducam's node passes 4, which the SDK refuses, so that
   node runs with the SDK's default: also 4000.
@@ -147,7 +149,8 @@ colcon test --packages-select arducam_tof_ros2 && colcon test-result --verbose
 ```
 
 They need neither a camera nor the SDK: the projection, the search for the video device, and the
-node on a fake camera.
+node on a fake camera. One checks the code style (`.clang-format`, ROS 2's own) if `clang-format` is
+installed; `clang-format -i src/*.?pp test/*.?pp` applies it.
 
 ## License
 

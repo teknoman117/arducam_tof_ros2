@@ -87,6 +87,16 @@ endif()
 install(DIRECTORY config DESTINATION share/${PROJECT_NAME})
 
 if(BUILD_TESTING)
+  # The style in .clang-format
+  find_program(CLANG_FORMAT clang-format)
+  if(CLANG_FORMAT)
+    file(GLOB cpp_files CONFIGURE_DEPENDS src/*.?pp test/*.?pp)
+    add_test(NAME clang_format COMMAND ${CLANG_FORMAT} --dry-run --Werror ${cpp_files}
+      WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+  else()
+    message(STATUS "clang-format was not found: the code style is not tested")
+  endif()
+
   find_package(ament_cmake_gtest REQUIRED)
 
   ament_add_gtest(test_projection test/test_projection.cpp)

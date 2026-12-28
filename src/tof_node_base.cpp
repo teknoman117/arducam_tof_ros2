@@ -52,7 +52,7 @@ rcl_interfaces::msg::ParameterDescriptor describe(const std::string & descriptio
 }
 
 // Counts intra-process subscriptions too: they are also matched subscriptions of the middleware.
-template<typename PublisherT>
+template <typename PublisherT>
 bool has_subscribers(const PublisherT & publisher)
 {
   return publisher.get_subscription_count() > 0;
@@ -80,9 +80,9 @@ TofNodeBase::TofNodeBase(
   failures_(kRepeatedLogPeriod),
   discoveries_(kRepeatedLogPeriod)
 {
-  cloud_template_ = make_cloud_template(
-    declare_parameter<std::string>(
-      "frame_id", "tof_optical_frame", describe("Frame of the point cloud (optical axes)")));
+  const auto frame_id = declare_parameter<std::string>(
+    "frame_id", "tof_optical_frame", describe("Frame of the point cloud (optical axes)"));
+  cloud_template_ = make_cloud_template(frame_id);
 
   // A launch argument "4" reaches the node as an integer and "auto" as a string, so both types
   // are accepted.
@@ -90,14 +90,14 @@ TofNodeBase::TofNodeBase(
   video_index.dynamic_typing = true;
   const auto index = declare_parameter("video_index", rclcpp::ParameterValue("auto"), video_index);
   video_index_ = parse_video_index(
-    index.get_type() == rclcpp::ParameterType::PARAMETER_INTEGER ?
-    std::to_string(index.get<int64_t>()) : index.get<std::string>());
+    index.get_type() == rclcpp::ParameterType::PARAMETER_INTEGER
+      ? std::to_string(index.get<int64_t>())
+      : index.get<std::string>());
 
   config_file_ = declare_parameter<std::string>(
     "cfg", "", describe("The SDK's camera configuration file (USB camera); empty: CSI camera"));
-  confidence_threshold_ = static_cast<float>(
-    declare_parameter<int64_t>(
-      "confidence_threshold", 30, describe("Pixels with a lower confidence are invalid")));
+  confidence_threshold_ = static_cast<float>(declare_parameter<int64_t>(
+    "confidence_threshold", 30, describe("Pixels with a lower confidence are invalid")));
 
   cloud_publisher_ = create_publisher<sensor_msgs::msg::PointCloud2>("point_cloud", 10);
   depth_publisher_ = create_publisher<std_msgs::msg::Float32MultiArray>("depth_frame", 10);
@@ -147,7 +147,7 @@ void TofNodeBase::stream(DepthCamera & camera)
   auto last_frame = steady_clock::now();
   while (!stopping_) {
     const bool received = camera.wait_for_frame(
-      timing_.frame_timeout, [this](const DepthFrame & frame) {publish(frame);});
+      timing_.frame_timeout, [this](const DepthFrame & frame) { publish(frame); });
     const auto now = steady_clock::now();
     if (received) {
       last_frame = now;
@@ -203,16 +203,15 @@ CameraConfig TofNodeBase::camera_config()
   } else if (config_file_.empty()) {
     // Searched again for each attempt: the driver can load after the node starts.
     const auto found = find_video_index();
-    config.index = found.value_or(0);
+    if (!found) {
+      // Not /dev/video0 instead, as Arducam's node: that can be another camera, in use.
+      throw std::runtime_error(
+        std::string("no media device with ") + kSensorName + " found (is the ToF driver loaded?)");
+    }
+    config.index = *found;
     const std::string device = "/dev/video" + std::to_string(config.index);
-    if (discoveries_.pass(found ? device : "")) {
-      if (found) {
-        RCLCPP_INFO(get_logger(), "ToF camera found at %s", device.c_str());
-      } else {
-        RCLCPP_WARN(
-          get_logger(), "no media device with %s found (is the ToF driver loaded?); trying %s",
-          kSensorName, device.c_str());
-      }
+    if (discoveries_.pass(device)) {
+      RCLCPP_INFO(get_logger(), "ToF camera found at %s", device.c_str());
     }
   }
   return config;
@@ -221,7 +220,7 @@ CameraConfig TofNodeBase::camera_config()
 void TofNodeBase::pause(std::chrono::milliseconds duration)
 {
   std::unique_lock<std::mutex> lock(mutex_);
-  stop_requested_.wait_for(lock, duration, [this] {return stopping_.load();});
+  stop_requested_.wait_for(lock, duration, [this] { return stopping_.load(); });
 }
 
 }  // namespace arducam_tof_ros2

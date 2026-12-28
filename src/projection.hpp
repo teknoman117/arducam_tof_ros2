@@ -24,7 +24,7 @@ struct DepthImage
   std::size_t width = 0;
   std::size_t height = 0;
 
-  std::size_t size() const noexcept {return width * height;}
+  std::size_t size() const noexcept { return width * height; }
 };
 
 // Depth image to points in optical coordinates (x right, y down, z forward), in metres.
@@ -42,7 +42,7 @@ public:
     const DepthImage & image, float confidence_threshold, float * points) const noexcept;
 
   // How often the factors were computed (for the tests).
-  std::size_t recomputations() const noexcept {return recomputations_;}
+  std::size_t recomputations() const noexcept { return recomputations_; }
 
 private:
   Intrinsics intrinsics_;

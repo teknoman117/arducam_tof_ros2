@@ -1,6 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#include "projection.hpp"
-
 #include <gtest/gtest.h>
 
 #include <cmath>
@@ -8,8 +6,10 @@
 #include <stdexcept>
 #include <vector>
 
-using arducam_tof_ros2::DepthImage;
+#include "projection.hpp"
+
 using arducam_tof_ros2::depth_to_metres;
+using arducam_tof_ros2::DepthImage;
 using arducam_tof_ros2::Intrinsics;
 using arducam_tof_ros2::Projector;
 
@@ -22,8 +22,10 @@ constexpr float kInfinity = std::numeric_limits<float>::infinity();
 struct Image
 {
   Image(std::size_t w, std::size_t h, std::vector<float> d, std::vector<float> c)
-  : width(w), height(h), depth(std::move(d)), confidence(std::move(c)) {}
-  DepthImage view() const {return {depth.data(), confidence.data(), width, height};}
+  : width(w), height(h), depth(std::move(d)), confidence(std::move(c))
+  {
+  }
+  DepthImage view() const { return {depth.data(), confidence.data(), width, height}; }
 
   std::size_t width;
   std::size_t height;
@@ -44,12 +46,12 @@ TEST(Projection, UsesTheImageCentreAndKeepsRowMajorOrder)
 {
   Projector projector;
   projector.configure(4, 2, {2.0, 4.0});
-  const Image image(4, 2, {1000, 1000, 1000, 1000, 2000, 2000, 2000, 2000},
-    std::vector<float>(8, 100));
+  const Image image(
+    4, 2, {1000, 1000, 1000, 1000, 2000, 2000, 2000, 2000}, std::vector<float>(8, 100));
   // x = (u - 2) * z / 2, y = (v - 1) * z / 4
-  const std::vector<float> expected = {
-    -1.0F, -0.25F, 1.0F, -0.5F, -0.25F, 1.0F, 0.0F, -0.25F, 1.0F, 0.5F, -0.25F, 1.0F,
-    -2.0F, 0.0F, 2.0F, -1.0F, 0.0F, 2.0F, 0.0F, 0.0F, 2.0F, 1.0F, 0.0F, 2.0F};
+  const std::vector<float> expected = {-1.0F, -0.25F, 1.0F,   -0.5F, -0.25F, 1.0F, 0.0F, -0.25F,
+                                       1.0F,  0.5F,   -0.25F, 1.0F,  -2.0F,  0.0F, 2.0F, -1.0F,
+                                       0.0F,  2.0F,   0.0F,   0.0F,  2.0F,   1.0F, 0.0F, 2.0F};
   EXPECT_EQ(project(projector, image), expected);
 }
 
@@ -58,8 +60,7 @@ TEST(Projection, OddSizeHasTheCentreBetweenPixels)
   Projector projector;
   projector.configure(3, 1, {1.0, 1.0});
   const Image image(3, 1, {1000, 1000, 1000}, {99, 99, 99});
-  const std::vector<float> expected = {
-    -1.5F, -0.5F, 1.0F, -0.5F, -0.5F, 1.0F, 0.5F, -0.5F, 1.0F};
+  const std::vector<float> expected = {-1.5F, -0.5F, 1.0F, -0.5F, -0.5F, 1.0F, 0.5F, -0.5F, 1.0F};
   EXPECT_EQ(project(projector, image), expected);
 }
 
@@ -68,8 +69,8 @@ TEST(Projection, DropsInvalidPixels)
   Projector projector;
   projector.configure(8, 1, {1.0, 1.0});
   // valid, low confidence, zero, negative, NaN, infinite, at the threshold, NaN confidence
-  const Image image(8, 1, {1000, 1000, 0, -5, kNan, kInfinity, 3000, 4000},
-    {31, 29.9F, 99, 99, 99, 99, 30, kNan});
+  const Image image(
+    8, 1, {1000, 1000, 0, -5, kNan, kInfinity, 3000, 4000}, {31, 29.9F, 99, 99, 99, 99, 30, kNan});
   const auto points = project(projector, image);
   ASSERT_EQ(points.size(), 9U);
   EXPECT_FLOAT_EQ(points[2], 1.0F);

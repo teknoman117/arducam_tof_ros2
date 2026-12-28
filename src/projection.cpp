@@ -32,9 +32,9 @@ void Projector::configure(std::size_t width, std::size_t height, const Intrinsic
   if (!(intrinsics.fx > 0.0) || !(intrinsics.fy > 0.0)) {
     throw std::invalid_argument("the camera reports a focal length that is not positive");
   }
-  if (width == x_factor_.size() && height == y_factor_.size() &&
-    intrinsics.fx == intrinsics_.fx && intrinsics.fy == intrinsics_.fy)
-  {
+  if (
+    width == x_factor_.size() && height == y_factor_.size() && intrinsics.fx == intrinsics_.fx &&
+    intrinsics.fy == intrinsics_.fy) {
     return;
   }
   x_factor_ = ray_factors(width, intrinsics.fx);
@@ -53,9 +53,9 @@ std::size_t Projector::project(
     const float y_factor = y_factor_[v];
     for (std::size_t u = 0; u < image.width; ++u, ++depth, ++confidence) {
       // Written so that a NaN confidence passes and a NaN depth does not, as in Arducam's node.
-      if (*confidence < confidence_threshold ||
-        !(*depth > 0.0F && *depth <= std::numeric_limits<float>::max()))
-      {
+      if (
+        *confidence < confidence_threshold ||
+        !(*depth > 0.0F && *depth <= std::numeric_limits<float>::max())) {
         continue;
       }
       const float z = *depth / kMillimetresPerMetre;
@@ -68,12 +68,11 @@ std::size_t Projector::project(
   return static_cast<std::size_t>(out - points) / 3;
 }
 
-void depth_to_metres(
-  const DepthImage & image, float confidence_threshold, float * depth_m) noexcept
+void depth_to_metres(const DepthImage & image, float confidence_threshold, float * depth_m) noexcept
 {
   for (std::size_t i = 0; i < image.size(); ++i) {
-    depth_m[i] = image.confidence[i] < confidence_threshold ?
-      0.0F : image.depth_mm[i] / kMillimetresPerMetre;
+    depth_m[i] =
+      image.confidence[i] < confidence_threshold ? 0.0F : image.depth_mm[i] / kMillimetresPerMetre;
   }
 }
 

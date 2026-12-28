@@ -14,8 +14,7 @@ class TofNode : public TofNodeBase
 public:
   explicit TofNode(const rclcpp::NodeOptions & options)
   : TofNodeBase(
-      options,
-      [](const CameraConfig & config) {return std::make_unique<ArducamCamera>(config);},
+      options, [](const CameraConfig & config) { return std::make_unique<ArducamCamera>(config); },
       Timing())
   {
   }

@@ -30,14 +30,20 @@ namespace
 class FileDescriptor
 {
 public:
-  FileDescriptor(const std::string & path, int flags)
-  : fd_(::open(path.c_str(), flags | O_CLOEXEC)) {}
-  ~FileDescriptor() {if (fd_ >= 0) {::close(fd_);}}
+  FileDescriptor(const std::string & path, int flags) : fd_(::open(path.c_str(), flags | O_CLOEXEC))
+  {
+  }
+  ~FileDescriptor()
+  {
+    if (fd_ >= 0) {
+      ::close(fd_);
+    }
+  }
   FileDescriptor(const FileDescriptor &) = delete;
   FileDescriptor & operator=(const FileDescriptor &) = delete;
 
-  int get() const noexcept {return fd_;}
-  bool valid() const noexcept {return fd_ >= 0;}
+  int get() const noexcept { return fd_; }
+  bool valid() const noexcept { return fd_ >= 0; }
 
 private:
   int fd_;
@@ -76,12 +82,22 @@ std::vector<std::filesystem::path> list_directory(const std::string & path)
   std::vector<std::filesystem::path> entries;
   std::error_code error;
   for (std::filesystem::directory_iterator it(path, error), end; !error && it != end;
-    it.increment(error))
-  {
+       it.increment(error)) {
     entries.push_back(it->path());
   }
   std::sort(entries.begin(), entries.end());
   return entries;
+}
+
+std::vector<std::string> list_media_devices()
+{
+  std::vector<std::string> devices;
+  for (const auto & path : list_directory("/dev")) {
+    if (path.filename().string().compare(0, 5, "media") == 0) {
+      devices.push_back(path.string());
+    }
+  }
+  return devices;
 }
 
 }  // namespace
@@ -94,7 +110,7 @@ std::optional<int> parse_video_index(const std::string & text)
   const auto index = parse_number(text);
   if (!index) {
     throw std::invalid_argument(
-            "video_index must be \"auto\" or the N of /dev/videoN, not \"" + text + "\"");
+      "video_index must be \"auto\" or the N of /dev/videoN, not \"" + text + "\"");
   }
   return index;
 }
@@ -112,7 +128,7 @@ std::string device_name_from_uevent(const std::string & uevent)
 {
   const std::string key = "DEVNAME=";
   std::istringstream lines(uevent);
-  for (std::string line; std::getline(lines, line); ) {
+  for (std::string line; std::getline(lines, line);) {
     if (line.compare(0, key.size(), key) == 0) {
       return line.substr(key.size());
     }
@@ -123,8 +139,8 @@ std::string device_name_from_uevent(const std::string & uevent)
 std::optional<int> video_index_of(
   const std::vector<MediaEntity> & entities, const std::string & sensor)
 {
-  const bool has_sensor = std::any_of(
-    entities.begin(), entities.end(), [&sensor](const MediaEntity & entity) {
+  const bool has_sensor =
+    std::any_of(entities.begin(), entities.end(), [&sensor](const MediaEntity & entity) {
       return entity.name.find(sensor) != std::string::npos;
     });
   if (!has_sensor) {
@@ -153,11 +169,11 @@ std::vector<MediaEntity> read_media_entities(const std::string & media_device)
     MediaEntity entity;
     entity.name.assign(description.name, ::strnlen(description.name, sizeof(description.name)));
     if (description.dev.major != 0) {
+      entity.number = ::makedev(description.dev.major, description.dev.minor);
       // sysfs has the node's name, so /dev is not searched for the device number.
-      entity.device = device_name_from_uevent(
-        read_file(
-          "/sys/dev/char/" + std::to_string(description.dev.major) + ":" +
-          std::to_string(description.dev.minor) + "/uevent"));
+      entity.device = device_name_from_uevent(read_file(
+        "/sys/dev/char/" + std::to_string(description.dev.major) + ":" +
+        std::to_string(description.dev.minor) + "/uevent"));
     }
     entities.push_back(std::move(entity));
 
@@ -170,25 +186,37 @@ std::vector<MediaEntity> read_media_entities(const std::string & media_device)
 
 std::optional<int> find_video_index(const std::string & sensor)
 {
-  for (const auto & path : list_directory("/dev")) {
-    if (path.filename().string().compare(0, 5, "media") != 0) {
-      continue;
-    }
-    if (const auto index = video_index_of(read_media_entities(path.string()), sensor)) {
+  for (const auto & path : list_media_devices()) {
+    if (const auto index = video_index_of(read_media_entities(path), sensor)) {
       return index;
     }
   }
   return std::nullopt;
 }
 
+std::vector<dev_t> camera_devices_of(dev_t video)
+{
+  for (const auto & path : list_media_devices()) {
+    std::vector<dev_t> devices;
+    for (const auto & entity : read_media_entities(path)) {
+      if (entity.number != 0) {
+        devices.push_back(entity.number);
+      }
+    }
+    if (std::find(devices.begin(), devices.end(), video) != devices.end()) {
+      return devices;
+    }
+  }
+  return {video};
+}
+
 dev_t require_v4l2_device(const std::string & path)
 {
   const auto fail = [&path](const char * action) {
-      const int error = errno;
-      throw std::runtime_error(
-              "cannot " + std::string(action) + " " + path + ": " +
-              std::generic_category().message(error));
-    };
+    const int error = errno;
+    throw std::runtime_error(
+      "cannot " + std::string(action) + " " + path + ": " + std::generic_category().message(error));
+  };
   // O_NONBLOCK: V4L2 does not wait in open(), but the path could be something else.
   const FileDescriptor video(path, O_RDWR | O_NONBLOCK);
   if (!video.valid()) {
@@ -205,14 +233,25 @@ dev_t require_v4l2_device(const std::string & path)
   return status.st_rdev;
 }
 
-std::vector<int> open_descriptors_of(dev_t device)
+std::vector<OpenDescriptor> open_device_descriptors()
 {
-  std::vector<int> descriptors;
+  std::vector<OpenDescriptor> descriptors;
   for (const auto & path : list_directory("/proc/self/fd")) {
     const auto fd = parse_number(path.filename().string());
     struct stat status = {};
-    if (fd && ::fstat(*fd, &status) == 0 && S_ISCHR(status.st_mode) && status.st_rdev == device) {
-      descriptors.push_back(*fd);
+    if (fd && ::fstat(*fd, &status) == 0 && S_ISCHR(status.st_mode)) {
+      descriptors.push_back({*fd, status.st_rdev});
+    }
+  }
+  return descriptors;
+}
+
+std::vector<int> open_descriptors_of(dev_t device)
+{
+  std::vector<int> descriptors;
+  for (const auto & open : open_device_descriptors()) {
+    if (open.device == device) {
+      descriptors.push_back(open.fd);
     }
   }
   return descriptors;

@@ -21,6 +21,7 @@ struct MediaEntity
 {
   std::string name;
   std::string device;
+  dev_t number = 0;  // of that node; 0 if it has none
 };
 
 // The value of the video_index parameter: nullopt for "auto", else the N of /dev/videoN.
@@ -48,7 +49,20 @@ std::optional<int> find_video_index(const std::string & sensor = kSensorName);
 // std::runtime_error with the reason if not.
 dev_t require_v4l2_device(const std::string & path);
 
-// This process's open file descriptors of a character device.
+// The nodes of the camera that a video device belongs to: all of its media device's, so also the
+// subdevices. Only the video device itself if it has no media device.
+std::vector<dev_t> camera_devices_of(dev_t video);
+
+struct OpenDescriptor
+{
+  int fd;
+  dev_t device;
+};
+
+// This process's open file descriptors of character devices.
+std::vector<OpenDescriptor> open_device_descriptors();
+
+// Those of one device.
 std::vector<int> open_descriptors_of(dev_t device);
 
 // Ends the capture on a V4L2 file descriptor, which also wakes a thread that waits in it for a

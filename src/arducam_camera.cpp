@@ -5,14 +5,19 @@
 // rewritten in C++.
 #include "arducam_camera.hpp"
 
+#include <sys/sysmacros.h>
 #include <unistd.h>
 
 #include <algorithm>
 #include <future>
+#include <memory>
 #include <stdexcept>
 #include <string>
+#include <thread>
+#include <utility>
 #include <vector>
 
+#include "rclcpp/logging.hpp"
 #include "video_device.hpp"
 
 namespace arducam_tof_ros2
@@ -31,13 +36,36 @@ constexpr double kFocalLengthScale = 100.0;
 // more than one frame. Short, because unloading a component holds up the container's executor.
 constexpr std::chrono::milliseconds kStopTimeout{250};
 
+// How often that is tried before the camera is given up, still running.
+constexpr int kStopAttempts = 8;
+
+// Documentation/admin-guide/devices.txt
+constexpr unsigned kVideo4LinuxMajor = 81;  // /dev/video*, /dev/v4l-subdev*
+constexpr unsigned kI2cMajor = 89;          // /dev/i2c-*
+
 void check(Arducam::TofErrorCode error, const std::string & action)
 {
   if (error != Arducam::ArducamSuccess) {
     throw std::runtime_error(
-            "cannot " + action + ": " + Arducam::to_str(error) + " (" +
-            std::to_string(static_cast<int>(error)) + ")");
+      "cannot " + action + ": " + Arducam::to_str(error) + " (" +
+      std::to_string(static_cast<int>(error)) + ")");
   }
+}
+
+// The devices opened since 'before'.
+std::vector<OpenDescriptor> opened_since(const std::vector<OpenDescriptor> & before)
+{
+  auto descriptors = open_device_descriptors();
+  descriptors.erase(
+    std::remove_if(
+      descriptors.begin(), descriptors.end(),
+      [&before](const OpenDescriptor & now) {
+        return std::any_of(before.begin(), before.end(), [&now](const OpenDescriptor & then) {
+          return then.fd == now.fd && then.device == now.device;
+        });
+      }),
+    descriptors.end());
+  return descriptors;
 }
 
 }  // namespace
@@ -53,13 +81,11 @@ ArducamCamera::ArducamCamera(const CameraConfig & config)
   }
 }
 
-ArducamCamera::~ArducamCamera()
-{
-  close();
-}
+ArducamCamera::~ArducamCamera() { close(); }
 
 void ArducamCamera::open(const CameraConfig & config)
 {
+  const auto before = open_device_descriptors();
   if (!config.file.empty()) {
     // The SDK takes a configuration file for USB cameras only.
     camera_ = std::make_unique<Arducam::ArducamTOFCamera>();
@@ -67,28 +93,37 @@ void ArducamCamera::open(const CameraConfig & config)
       camera_->openWithFile(config.file.c_str(), config.index),
       "open the USB camera " + std::to_string(config.index) + " with " + config.file);
     open_ = true;
+    for (const auto & opened : opened_since(before)) {
+      if (::major(opened.device) == kVideo4LinuxMajor) {
+        devices_.push_back(opened.device);
+      }
+    }
     return;
   }
 
   const std::string path = "/dev/video" + std::to_string(config.index);
   // The SDK calls exit() if the device does not answer VIDIOC_QUERYCAP, which would end every
   // node in the process, so the same request is tried here first.
-  device_ = require_v4l2_device(path);
-  // The SDK leaves the video device open when its open() fails. Not closed here, each retry
-  // would cost the process a file descriptor.
-  const auto before = open_descriptors_of(*device_);
+  const dev_t video = require_v4l2_device(path);
   camera_ = std::make_unique<Arducam::ArducamTOFCamera>();
   const auto error = camera_->open(Arducam::Connection::CSI, config.index);
   if (error != Arducam::ArducamSuccess) {
     camera_.reset();
-    for (const int fd : open_descriptors_of(*device_)) {
-      if (std::find(before.begin(), before.end(), fd) == before.end()) {
-        ::close(fd);
+    // The SDK leaves devices open when its open() fails: the video device, its subdevices or the
+    // sensor's I2C bus. Not closed here, the retries would use up the process's descriptors. Only
+    // this camera's: another node in the process may be opening its own at the same time.
+    const auto ours = camera_devices_of(video);
+    for (const auto & opened : opened_since(before)) {
+      if (
+        ::major(opened.device) == kI2cMajor ||
+        std::find(ours.begin(), ours.end(), opened.device) != ours.end()) {
+        ::close(opened.fd);
       }
     }
   }
   check(error, "open " + path);
   open_ = true;
+  devices_ = {video};
 }
 
 void ArducamCamera::start()
@@ -102,50 +137,88 @@ void ArducamCamera::start()
   }
 }
 
-void ArducamCamera::stop()
+void ArducamCamera::end_capture() const
 {
-  // stop() waits for the SDK's capture thread, and that thread waits for the next frame without a
-  // timeout. If the sensor has gone silent (a loose cable), neither would ever return, and the
-  // node could not be unloaded. Ending the stream makes the capture thread's wait fail.
-  auto stopped = std::async(std::launch::async, [this] {camera_->stop();});
-  while (stopped.wait_for(kStopTimeout) == std::future_status::timeout) {
-    if (device_) {
-      for (const int fd : open_descriptors_of(*device_)) {
-        stop_v4l2_streaming(fd);
-      }
+  for (const dev_t device : devices_) {
+    for (const int fd : open_descriptors_of(device)) {
+      stop_v4l2_streaming(fd);
     }
   }
-  stopped.get();
 }
 
 void ArducamCamera::close() noexcept
 {
-  // The SDK allows close() only after an open() that succeeded, and its destructor only after
-  // stop(): it ends the process otherwise.
-  try {
-    if (started_) {
-      started_ = false;
-      stop();
-    }
-    if (open_) {
-      open_ = false;
-      camera_->close();
-    }
-  } catch (...) {
-    // The camera is given up in any case; a retry opens it again.
+  if (!camera_) {
+    return;
   }
-  camera_.reset();
+  // The SDK allows close() only after an open() that succeeded, and its destructor only after
+  // stop(): it ends the process otherwise. So if anything here fails, the camera is leaked.
+  Arducam::ArducamTOFCamera * const camera = camera_.release();
+  const auto shut_down = [camera, stop = std::exchange(started_, false),
+                          close = std::exchange(open_, false)]() noexcept {
+    try {
+      if (stop) {
+        camera->stop();
+      }
+      if (close) {
+        camera->close();
+      }
+      delete camera;
+    } catch (...) {
+    }
+  };
+
+  // stop() waits for the SDK's capture thread, and that thread waits for the next frame without a
+  // timeout. If the sensor has gone silent (a loose cable), neither would ever return, and the
+  // node could not be unloaded. Ending the capture makes that wait fail.
+  std::thread worker;
+  try {
+    std::promise<void> promise;
+    const auto stopped = promise.get_future();
+    worker = std::thread([shut_down, promise = std::move(promise)]() mutable {
+      shut_down();
+      promise.set_value();
+    });
+    for (int i = 0; i < kStopAttempts; ++i) {
+      if (stopped.wait_for(kStopTimeout) == std::future_status::ready) {
+        worker.join();
+        return;
+      }
+      end_capture();
+    }
+    RCLCPP_ERROR(
+      rclcpp::get_logger("arducam_tof_ros2"),
+      "the camera does not stop; leaving it behind, still open");
+  } catch (...) {
+    if (!worker.joinable()) {
+      // No thread to be had. Here, stop() must not wait, so the capture ends first.
+      try {
+        end_capture();
+      } catch (...) {
+      }
+      shut_down();
+      return;
+    }
+  }
+  worker.detach();
 }
 
-double ArducamCamera::focal_length(Arducam::Control control)
+void ArducamCamera::update_intrinsics()
 {
-  int value = 0;
-  check(camera_->getControl(control, &value), "read the camera's focal length");
-  return value / kFocalLengthScale;
+  int fx = 0;
+  int fy = 0;
+  auto error = camera_->getControl(Arducam::Control::INTRINSIC_FX, &fx);
+  if (error == Arducam::ArducamSuccess) {
+    error = camera_->getControl(Arducam::Control::INTRINSIC_FY, &fy);
+  }
+  if (error == Arducam::ArducamSuccess) {
+    intrinsics_ = Intrinsics{fx / kFocalLengthScale, fy / kFocalLengthScale};
+  } else if (!intrinsics_) {
+    check(error, "read the camera's focal length");
+  }  // else the last ones: they hardly change, and are no reason to lose the frame
 }
 
-bool ArducamCamera::wait_for_frame(
-  std::chrono::milliseconds timeout, const FrameHandler & handler)
+bool ArducamCamera::wait_for_frame(std::chrono::milliseconds timeout, const FrameHandler & handler)
 {
   Arducam::ArducamFrameBuffer * const buffer =
     camera_->requestFrame(static_cast<int16_t>(timeout.count()));
@@ -153,7 +226,7 @@ bool ArducamCamera::wait_for_frame(
     return false;
   }
   // Gives the frame back to the SDK, also if the handler throws.
-  const auto release = [this](Arducam::ArducamFrameBuffer * b) {camera_->releaseFrame(b);};
+  const auto release = [this](Arducam::ArducamFrameBuffer * b) { camera_->releaseFrame(b); };
   const std::unique_ptr<Arducam::ArducamFrameBuffer, decltype(release)> guard(buffer, release);
 
   Arducam::FrameFormat depth = {};
@@ -163,20 +236,20 @@ bool ArducamCamera::wait_for_frame(
     static_cast<const float *>(buffer->getData(Arducam::FrameType::DEPTH_FRAME));
   frame.image.confidence =
     static_cast<const float *>(buffer->getData(Arducam::FrameType::CONFIDENCE_FRAME));
-  if (frame.image.depth_mm == nullptr || frame.image.confidence == nullptr ||
+  if (
+    frame.image.depth_mm == nullptr || frame.image.confidence == nullptr ||
     buffer->getFormat(Arducam::FrameType::DEPTH_FRAME, depth) != Arducam::ArducamSuccess ||
     buffer->getFormat(Arducam::FrameType::CONFIDENCE_FRAME, confidence) !=
-    Arducam::ArducamSuccess ||
-    depth.width != confidence.width || depth.height != confidence.height)
-  {
+      Arducam::ArducamSuccess ||
+    depth.width != confidence.width || depth.height != confidence.height) {
     return false;
   }
   // The frame's own size. Arducam's Python node derives it from the camera info: for the VGA
   // camera, whose info has the raw height, height / 10 - 1, which is the frame's height.
   frame.image.width = depth.width;
   frame.image.height = depth.height;
-  frame.intrinsics.fx = focal_length(Arducam::Control::INTRINSIC_FX);
-  frame.intrinsics.fy = focal_length(Arducam::Control::INTRINSIC_FY);
+  update_intrinsics();
+  frame.intrinsics = *intrinsics_;
   handler(frame);
   return true;
 }

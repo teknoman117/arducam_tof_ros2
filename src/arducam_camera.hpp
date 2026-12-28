@@ -7,6 +7,7 @@
 #include <chrono>
 #include <memory>
 #include <optional>
+#include <vector>
 
 #include "ArducamTOFCamera.hpp"
 #include "depth_camera.hpp"
@@ -28,12 +29,13 @@ public:
 private:
   void open(const CameraConfig & config);
   void start();
-  void stop();
   void close() noexcept;
-  double focal_length(Arducam::Control control);
+  void end_capture() const;
+  void update_intrinsics();
 
   std::unique_ptr<Arducam::ArducamTOFCamera> camera_;
-  std::optional<dev_t> device_;  // the CSI camera's video device
+  std::vector<dev_t> devices_;            // the video devices the SDK captures from
+  std::optional<Intrinsics> intrinsics_;  // the last ones the camera reported
   bool open_ = false;
   bool started_ = false;
 };

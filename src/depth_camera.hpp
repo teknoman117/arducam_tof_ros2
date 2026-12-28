@@ -14,8 +14,8 @@ namespace arducam_tof_ros2
 
 struct CameraConfig
 {
-  int index = 0;            // /dev/videoN, or the number of the USB camera if 'file' is set
-  std::string file;         // the SDK's camera configuration file; empty: CSI camera
+  int index = 0;     // /dev/videoN, or the number of the USB camera if 'file' is set
+  std::string file;  // the SDK's camera configuration file; empty: CSI camera
 };
 
 struct DepthFrame
@@ -30,7 +30,7 @@ struct DepthFrame
 class DepthCamera
 {
 public:
-  using FrameHandler = std::function<void (const DepthFrame &)>;
+  using FrameHandler = std::function<void(const DepthFrame &)>;
 
   DepthCamera() = default;
   virtual ~DepthCamera() = default;
