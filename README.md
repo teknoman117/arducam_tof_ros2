@@ -81,6 +81,11 @@ ros2 run arducam_tof_ros2 tof_node --ros-args -p video_index:=auto -r point_clou
 The user needs access to the camera's devices (`/dev/video*`, `/dev/media*`, `/dev/v4l-subdev*`,
 `/dev/i2c-*`): usually the groups `video` and `i2c`.
 
+In a container on a Raspberry Pi, also let the SDK see the board's model, or it does not find the
+camera's I2C bus ("I2C bus name doesn't match any bus present!"). Containers hide `/sys/firmware` by
+default. With podman: `--security-opt unmask=/sys/firmware`, and `--group-add keep-groups` if it is
+rootless.
+
 ## Topics
 
 | Topic | Type | |
@@ -151,6 +156,11 @@ colcon test --packages-select arducam_tof_ros2 && colcon test-result --verbose
 They need neither a camera nor the SDK: the projection, the search for the video device, and the
 node on a fake camera. One checks the code style (`.clang-format`, ROS 2's own) if `clang-format` is
 installed; `clang-format -i src/*.?pp test/*.?pp` applies it.
+
+## Specification
+
+[docs/specification](docs/specification/01-overview.md) defines how the node is implemented, one
+part for each chapter, in enough detail to write it again.
 
 ## License
 
